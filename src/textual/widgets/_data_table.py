@@ -41,15 +41,6 @@ from textual.scroll_view import ScrollView
 from textual.strip import Strip
 from textual.widget import PseudoClasses
 
-#####################################################
-
-# Exports para feature de exportar para xl
-from textual.app import ComposeResult # precisa para aninhar o botao
-from textual.widgets._button import Button # wdiget para o botao
-
-##################################################### 
-
-
 CellCacheKey: TypeAlias = (
     "tuple[RowKey, ColumnKey, Style, bool, bool, bool, int, PseudoClasses]"
 )
@@ -318,6 +309,11 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
         "datatable--header-hover",
         "datatable--odd-row",
         "datatable--even-row",
+        ##########################################
+        # Classes de estilo para o botao de exportar (normal e hover)
+        "datatable--export-button",
+        "datatable--export-button-hover",
+        ##########################################
     }
     """
     | Class | Description |
@@ -331,22 +327,12 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
     | `datatable--header-hover` | Target hovered header or row label cells. |
     | `datatable--even-row` | Target even rows (row indices start at 0) if zebra_stripes. |
     | `datatable--odd-row` | Target odd rows (row indices start at 0) if zebra_stripes. |
+    | `datatable--export-button` | Target the export XLSX button. |
+    | `datatable--export-button-hover` | Target the hovered export XLSX button. |
     """
 
     DEFAULT_CSS = """
     DataTable {
-        & > Button.-export-xlsx {
-            dock: bottom;
-            height: 1;
-            min-width: 16;
-            border: none;
-            display: none;
-        }
-
-        &.-show-export > Button.-export-xlsx {
-            display: block;
-        }
-
         background: $surface;
         color: $foreground;
         height: auto;
@@ -425,17 +411,30 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
         & > .datatable--hover {
             background: $block-hover-background;
         }
+
+        /* Estilos do botao de exportar XLSX */
+        & > .datatable--export-button {
+            background: $primary;
+            color: $text;
+            text-style: bold;
+        }
+
+        & > .datatable--export-button-hover {
+            background: $primary-lighten-1;
+            color: $text;
+            text-style: bold;
+        }
     }
     """
 
     ###############################################
-    
-    # Flag para exibir ou nao no widget o Botao de exportar 
+
+    # Flag para exibir ou nao no widget o botao de exportar
     show_export_button = Reactive(False)
 
     ###############################################
 
-    show_header = Reactive(True)    
+    show_header = Reactive(True)
     show_row_labels = Reactive(True)
     fixed_rows = Reactive(0)
     fixed_columns = Reactive(0)
@@ -726,14 +725,10 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
         id: str | None = None,
         classes: str | None = None,
         disabled: bool = False,
-
         ##########################################
-
-        # parametro para mostrar ou nao o botao
-        show_export_button: bool = False
-
+        # Parametro para mostrar ou nao o botao de exportar
+        show_export_button: bool = False,
         ##########################################
-
     ) -> None:
         """Initializes a widget to display tabular data.
 
@@ -764,6 +759,7 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
             id: The ID of the widget in the DOM.
             classes: The CSS classes for the widget.
             disabled: Whether the widget is disabled or not.
+            show_export_button: Whether to display the export XLSX button at the bottom.
         """
 
         super().__init__(name=name, id=id, classes=classes, disabled=disabled)
@@ -821,6 +817,14 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
 
         self._show_hover_cursor = False
         """Used to hide the mouse hover cursor when the user uses the keyboard."""
+
+        ############################################
+
+        # Estado de hover do botao de exportar XLSX
+        self._hover_export_button = False
+
+        ############################################
+
         self._update_count = 0
         """Number of update (INCLUDING SORT) operations so far. Used for cache invalidation."""
         self._header_row_key = RowKey()
@@ -834,7 +838,7 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
 
         ############################################
 
-        # param para show_expert_button
+        # Param para show_export_button
         self.show_export_button = show_export_button
 
         ############################################
@@ -1178,15 +1182,29 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
 
     ##########################################
 
-    # compose para adicionar ra hierarquia do botao dentro da tabela
-    def compose(self) -> ComposeResult:
-        button = Button("Export XLSX", classes="-export-xlsx")
-        button.can_focus = False # evita quebra de navegacao por apertar TAB
-        yield button
+    # Watcher do atributo Reactive show_export_button: ajusta virtual_size e atualiza layout
+    def watch_show_export_button(self, old_value: bool, new_value: bool) -> None:
+        if old_value == new_value:
+            return
+        width, height = self.virtual_size
+        height_change = 1 if new_value else -1
+        self.virtual_size = Size(width, max(0, height + height_change))
+        self._scroll_cursor_into_view()
+        self._clear_caches()
+        self.refresh(layout=True)
 
-    # par do atributo descriptor show_export_button Reactive
-    def watch_show_export_button(self, show_export_button: bool) -> None:
-        self.set_class(show_export_button, "-show-export")
+    # Renderiza a linha do botao de exportar XLSX com metadata para hit-testing de mouse
+    def _render_export_button(self, width: int) -> Strip:
+        component = (
+            "datatable--export-button-hover"
+            if self._hover_export_button
+            else "datatable--export-button"
+        )
+        button_style = self.get_component_rich_style(component) + Style.from_meta(
+            {"export_button": True}
+        )
+        segments = [Segment(" Export XLSX ", button_style)]
+        return Strip(segments).adjust_cell_length(width, self.rich_style)
 
     ##########################################
 
@@ -1566,10 +1584,15 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
         )
         total_width = data_cells_width + self._row_label_column_width
         header_height = self.header_height if self.show_header else 0
+
+        ##########################################
+        # Reserva 1 linha na altura virtual para o botao de exportar XLSX
+        export_height = 1 if self.show_export_button else 0
         self.virtual_size = Size(
             total_width,
-            self._total_row_height + header_height,
+            self._total_row_height + header_height + export_height,
         )
+        ##########################################
 
     def _get_cell_region(self, coordinate: Coordinate) -> Region:
         """Get the region of the cell at the given spatial coordinate."""
@@ -2534,6 +2557,13 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
 
     def render_line(self, y: int) -> Strip:
         width, height = self.size
+
+        ##########################################
+        # Desenha o botao fixo na ultima linha visivel quando habilitado
+        if self.show_export_button and y == height - 1:
+            return self._render_export_button(width)
+        ##########################################
+
         scroll_x, scroll_y = self.scroll_offset
 
         fixed_row_keys: list[RowKey] = [
@@ -2612,8 +2642,20 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
     def _on_mouse_move(self, event: events.MouseMove):
         """If the hover cursor is visible, display it by extracting the row
         and column metadata from the segments present in the cells."""
-        self._set_hover_cursor(True)
+
+        ##########################################
+        # Atualiza estado de hover do botao de exportar XLSX
         meta = event.style.meta
+        is_hovering_export = bool(meta and meta.get("export_button"))
+        if is_hovering_export != self._hover_export_button:
+            self._hover_export_button = is_hovering_export
+            self.refresh(Region(0, self.size.height - 1, self.size.width, 1))
+        if is_hovering_export:
+            self._set_hover_cursor(False)
+            return
+        ##########################################
+
+        self._set_hover_cursor(True)
         if not meta:
             self._set_hover_cursor(False)
             return
@@ -2631,6 +2673,13 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
     def _on_leave(self, _: events.Leave) -> None:
         self._set_hover_cursor(False)
 
+        ##########################################
+        # Limpa hover do botao de exportar quando o mouse sai da tabela
+        if self._hover_export_button:
+            self._hover_export_button = False
+            self.refresh(Region(0, self.size.height - 1, self.size.width, 1))
+        ##########################################
+
     def _get_fixed_offset(self) -> Spacing:
         """Calculate the "fixed offset", that is the space to the top and left
         that is occupied by fixed rows and columns respectively. Fixed rows and columns
@@ -2644,7 +2693,12 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
             )
             + self._row_label_column_width
         )
-        return Spacing(top, 0, 0, left)
+
+        ##########################################
+        # Reserva o espaco inferior fixo para o cursor nao ficar escondido atras do botao
+        bottom = 1 if self.show_export_button else 0
+        return Spacing(top, 0, bottom, left)
+        ##########################################
 
     def sort(
         self,
@@ -2724,6 +2778,14 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
             self.refresh_coordinate(self.hover_coordinate)
 
     async def _on_click(self, event: events.Click) -> None:
+        ##########################################
+        # Intercepta clique no botao de exportar XLSX via metadata do segmento
+        if event.style.meta.get("export_button"):
+            event.stop()
+            self.action_export_xlsx()
+            return
+        ##########################################
+
         self._set_hover_cursor(True)
         meta = event.style.meta
         if "row" not in meta or "column" not in meta:
@@ -2757,6 +2819,14 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
                 self._post_selected_message()
             self._scroll_cursor_into_view(animate=True)
             event.stop()
+
+    ##########################################
+
+    # Action disparada ao clicar no botao de exportar XLSX (placeholder para testar clique)
+    def action_export_xlsx(self) -> None:
+        self.notify("Export XLSX clicked!")
+
+    ##########################################
 
     def action_page_down(self) -> None:
         """Move the cursor one page down."""
