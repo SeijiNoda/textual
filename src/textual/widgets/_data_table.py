@@ -41,6 +41,15 @@ from textual.scroll_view import ScrollView
 from textual.strip import Strip
 from textual.widget import PseudoClasses
 
+#####################################################
+
+# Exports para feature de exportar para xl
+from textual.app import ComposeResult # precisa para aninhar o botao
+from textual.widgets._button import Button # wdiget para o botao
+
+##################################################### 
+
+
 CellCacheKey: TypeAlias = (
     "tuple[RowKey, ColumnKey, Style, bool, bool, bool, int, PseudoClasses]"
 )
@@ -326,6 +335,18 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
 
     DEFAULT_CSS = """
     DataTable {
+        & > Button.-export-xlsx {
+            dock: bottom;
+            height: 1;
+            min-width: 16;
+            border: none;
+            display: none;
+        }
+
+        &.-show-export > Button.-export-xlsx {
+            display: block;
+        }
+
         background: $surface;
         color: $foreground;
         height: auto;
@@ -407,7 +428,14 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
     }
     """
 
-    show_header = Reactive(True)
+    ###############################################
+    
+    # Flag para exibir ou nao no widget o Botao de exportar 
+    show_export_button = Reactive(False)
+
+    ###############################################
+
+    show_header = Reactive(True)    
     show_row_labels = Reactive(True)
     fixed_rows = Reactive(0)
     fixed_columns = Reactive(0)
@@ -698,6 +726,14 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
         id: str | None = None,
         classes: str | None = None,
         disabled: bool = False,
+
+        ##########################################
+
+        # parametro para mostrar ou nao o botao
+        show_export_button: bool = False
+
+        ##########################################
+
     ) -> None:
         """Initializes a widget to display tabular data.
 
@@ -795,6 +831,13 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
         """Whether or not the user has supplied any rows with labels."""
         self._label_column = Column(self._label_column_key, Text(), auto_width=True)
         """The largest content width out of all row labels in the table."""
+
+        ############################################
+
+        # param para show_expert_button
+        self.show_export_button = show_export_button
+
+        ############################################
 
         self.show_header = show_header
         """Show/hide the header row (the row of column labels)."""
@@ -1132,6 +1175,20 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
 
     def _on_resize(self, _: events.Resize) -> None:
         self._update_count += 1
+
+    ##########################################
+
+    # compose para adicionar ra hierarquia do botao dentro da tabela
+    def compose(self) -> ComposeResult:
+        button = Button("Export XLSX", classes="-export-xlsx")
+        button.can_focus = False # evita quebra de navegacao por apertar TAB
+        yield button
+
+    # par do atributo descriptor show_export_button Reactive
+    def watch_show_export_button(self, show_export_button: bool) -> None:
+        self.set_class(show_export_button, "-show-export")
+
+    ##########################################
 
     def watch_show_cursor(self, show_cursor: bool) -> None:
         self._clear_caches()
