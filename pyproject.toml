@@ -45,6 +45,7 @@ exclude = ["tests/snapshot_tests/__snapshots__"]
 target-version = "py39"
 
 [tool.poetry.dependencies]
+openpyxl = { version = "^3.1.0", optional = true }
 python = "^3.9"
 markdown-it-py = { extras = ["linkify"], version = ">=2.1.0" }
 mdit-py-plugins = "*"
@@ -76,6 +77,7 @@ tree-sitter-bash = { version = ">=0.23.0", optional = true, python = ">=3.10" }
 pygments = "^2.19.2"
 
 [tool.poetry.extras]
+export = ["openpyxl"]
 syntax = [
     "tree-sitter",
     "tree-sitter-python",
