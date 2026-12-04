@@ -2878,10 +2878,100 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
             event.stop()
 
     ##########################################
+    # action e auxs do botao
 
-    # Action disparada ao clicar no botao de exportar XLSX (placeholder para testar clique)
+    # template metodos para sobrescrever e customizar o botao de exportar
+    def _refresh_export_button(self) -> None:
+        """Redesenha apenas a ultima linha onde fica o botao de exportar."""
+        if self.size.height > 0:
+            self.refresh(Region(0, self.size.height - 1, self.size.width, 1))
+
+    def _on_export_finished(self) -> None:
+        """Restaura o estado do botao na thread principal apos o worker encerrar."""
+        self._is_exporting = False
+        self._refresh_export_button()
+
+    # padroniza para str, int, float, bool e Text (Rich Text)
+    @staticmethod
+    def _serialize_cell_for_xlsx(value: object) -> object:
+        if value is None or isinstance(value, (int, float, bool)):
+            return value
+        if isinstance(value, Text):
+            return value.plain
+        return str(value)
+
+    def _snapshot_export_data(self, include_row_labels: bool = True) -> tuple[list[str], list[list[object]]]:
+        """Captura headers e linhas na ordem visual atual (snapshot: respeitando sort())."""
+        ordered_cols = self.ordered_columns
+        ordered_rows = self.ordered_rows
+        with_labels = include_row_labels and self._should_render_row_labels
+
+        headers = [col.label.plain for col in ordered_cols]
+        if with_labels:
+            headers.insert(0, "")
+
+        col_keys = [col.key for col in ordered_cols]
+        rows: list[list[object]] = []
+        for row in ordered_rows:
+            row_data = self._data[row.key]
+            values = [
+                self._serialize_cell_for_xlsx(row_data.get(col_key))
+                for col_key in col_keys
+            ]
+            if with_labels:
+                label = row.label.plain if row.label is not None else ""
+                values.insert(0, label)
+            rows.append(values)
+
+        return headers, rows
+
     def action_export_xlsx(self) -> None:
-        self.notify("Export XLSX clicked!")
+        """Action disparada ao clicar no botao de exportar XLSX."""
+        if self._is_exporting:
+            return
+        if self._export_path is None:
+            self.post_message(DataTable.ExportRequested(self))
+            return
+        self.export_xlsx(self._export_path)
+
+    def export_xlsx(self, path: str | Path, *, sheet_title: str = "DataTable", include_row_labels: bool = True,) -> None:
+        """Exporta os dados atuais da tabela para um arquivo .xlsx em background."""
+        if self._is_exporting:
+            return
+
+        target = Path(path)
+        headers, rows = self._snapshot_export_data(include_row_labels=include_row_labels)
+        self._is_exporting = True
+        self._hover_export_button = False
+        self._refresh_export_button()
+
+        def _write_xlsx() -> None:
+            try:
+                from openpyxl import Workbook
+            except ImportError as exc:
+                self.post_message(
+                    DataTable.ExportFailed(
+                        self, 
+                        ImportError('Exporting to XLSX requires openpyxl. Install with: pip install "textual[export]"'),
+                    )
+                )
+                return
+            try:
+                wb = Workbook(write_only=True)
+                ws = wb.create_sheet(title=sheet_title)
+                if headers:
+                    ws.append(headers)
+                for row in rows:
+                    ws.append(row)
+                wb.save(target)
+            except Exception as exc:
+                self.post_message(DataTable.ExportFailed(self, exc))
+            else:
+                self.post_message(DataTable.Exported(self, target))
+            finally:
+                self.app.call_from_thread(self._on_export_finished)
+
+        self.run_worker(_write_xlsx, thread=True, exclusive=True)
 
     ##########################################
 
