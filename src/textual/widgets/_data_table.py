@@ -41,6 +41,12 @@ from textual.scroll_view import ScrollView
 from textual.strip import Strip
 from textual.widget import PseudoClasses
 
+##########################################
+# import path pra salvar excel
+from pathlib import Path
+##########################################
+
+
 CellCacheKey: TypeAlias = (
     "tuple[RowKey, ColumnKey, Style, bool, bool, bool, int, PseudoClasses]"
 )
@@ -560,6 +566,52 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
             """Alias for the data table."""
             return self.data_table
 
+    ##########################################
+
+    # mensagens necessarias de ciclo de vida
+    class ExportRequested(Message):
+        """Posted when the export button is clicked and no export_path is configured."""
+
+        def __init__(self, data_table: DataTable) -> None:
+            self.data_table = data_table
+            super().__init__()
+
+        @property
+        def control(self) -> DataTable:
+            return self.data_table
+
+    class Exported(Message):
+        """Posted when the DataTable finishes exporting to an XLSX file."""
+
+        def __init__(self, data_table: DataTable, path: Path) -> None:
+            self.data_table = data_table
+            self.path = path
+            super().__init__()
+
+        def __rich_repr__(self) -> rich.repr.Result:
+            yield "path", str(self.path)
+
+        @property
+        def control(self) -> DataTable:
+            return self.data_table
+
+    class ExportFailed(Message):
+        """Posted when exporting the DataTable to XLSX fails."""
+
+        def __init__(self, data_table: DataTable, error: Exception) -> None:
+            self.data_table = data_table
+            self.error = error
+            super().__init__()
+
+        def __rich_repr__(self) -> rich.repr.Result:
+            yield "error", self.error
+
+        @property
+        def control(self) -> DataTable:
+            return self.data_table
+
+    ##########################################
+
     class RowSelected(Message):
         """Posted when a row is selected.
 
@@ -728,6 +780,7 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
         ##########################################
         # Parametro para mostrar ou nao o botao de exportar
         show_export_button: bool = False,
+        export_path: str | Path | None = None,
         ##########################################
     ) -> None:
         """Initializes a widget to display tabular data.
@@ -822,6 +875,12 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
 
         # Estado de hover do botao de exportar XLSX
         self._hover_export_button = False
+        # Param para show_export_button
+        self.show_export_button = show_export_button
+        # path do arquivo para salvar
+        self._export_path: Path | None = (
+            Path(export_path) if export_path is not None else None
+        )
 
         ############################################
 
@@ -835,13 +894,6 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
         """Whether or not the user has supplied any rows with labels."""
         self._label_column = Column(self._label_column_key, Text(), auto_width=True)
         """The largest content width out of all row labels in the table."""
-
-        ############################################
-
-        # Param para show_export_button
-        self.show_export_button = show_export_button
-
-        ############################################
 
         self.show_header = show_header
         """Show/hide the header row (the row of column labels)."""
@@ -1195,15 +1247,20 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
 
     # Renderiza a linha do botao de exportar XLSX com metadata para hit-testing de mouse
     def _render_export_button(self, width: int) -> Strip:
-        component = (
-            "datatable--export-button-hover"
-            if self._hover_export_button
-            else "datatable--export-button"
-        )
-        button_style = self.get_component_rich_style(component) + Style.from_meta(
-            {"export_button": True}
-        )
-        segments = [Segment(" Export XLSX ", button_style)]
+        if self._is_exporting:
+            label = " Exporting... "
+            button_style = self.get_component_rich_style("datatable--export-button")
+        else:
+            label = " Export XLSX "
+            component = (
+                "datatable--export-button-hover"
+                if self._hover_export_button
+                else "datatable--export-button"
+            )
+            button_style = self.get_component_rich_style(component) + Style.from_meta(
+                {"export_button": True}
+            )
+        segments = [Segment(label, button_style)]
         return Strip(segments).adjust_cell_length(width, self.rich_style)
 
     ##########################################
