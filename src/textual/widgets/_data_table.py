@@ -871,19 +871,6 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
         self._show_hover_cursor = False
         """Used to hide the mouse hover cursor when the user uses the keyboard."""
 
-        ############################################
-
-        # Estado de hover do botao de exportar XLSX
-        self._hover_export_button = False
-        # Param para show_export_button
-        self.show_export_button = show_export_button
-        # path do arquivo para salvar
-        self._export_path: Path | None = (
-            Path(export_path) if export_path is not None else None
-        )
-
-        ############################################
-
         self._update_count = 0
         """Number of update (INCLUDING SORT) operations so far. Used for cache invalidation."""
         self._header_row_key = RowKey()
@@ -920,6 +907,20 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
         """The type of cursor of the `DataTable`."""
         self.cell_padding = cell_padding
         """Horizontal padding between cells, applied on each side of each cell."""
+
+        ############################################
+
+        # Estado de hover do botao de exportar XLSX
+        self._hover_export_button = False
+        # Param para show_export_button
+        self.show_export_button = show_export_button
+        # path do arquivo para salvar
+        self._export_path: Path | None = (
+            Path(export_path) if export_path is not None else None
+        )
+        self._is_exporting = False
+
+        ############################################
 
     @property
     def hover_row(self) -> int:
@@ -1241,9 +1242,10 @@ class DataTable(ScrollView, Generic[CellType], can_focus=True):
         width, height = self.virtual_size
         height_change = 1 if new_value else -1
         self.virtual_size = Size(width, max(0, height + height_change))
-        self._scroll_cursor_into_view()
-        self._clear_caches()
-        self.refresh(layout=True)
+        if self.is_mounted:
+            self._scroll_cursor_into_view()
+            self._clear_caches()
+            self.refresh(layout=True)
 
     # Renderiza a linha do botao de exportar XLSX com metadata para hit-testing de mouse
     def _render_export_button(self, width: int) -> Strip:
